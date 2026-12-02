@@ -1,0 +1,6 @@
+{
+  "name": "Among Us: The Skeld",
+  "description": "Real-time multiplayer social deduction game for 1-10 players with low-latency WebSockets, AI bots, interactive tasks, sabotages, vents, cameras, and emergency meetings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
