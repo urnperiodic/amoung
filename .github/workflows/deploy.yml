@@ -41,6 +41,8 @@ jobs:
           fi
 
       - name: Build static site
+        env:
+          VITE_STATIC_MODE: 'true'
         run: npm run build
 
       - name: Upload GitHub Pages artifact

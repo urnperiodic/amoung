@@ -8,24 +8,40 @@ type EventHandler = (...args: any[]) => void;
 
 const LOCAL_PLAYER_ID = 'local_player';
 
+const STATIC_HOST_SUFFIXES = [
+  '.github.io',
+  '.gitlab.io',
+  '.pages.dev',
+  '.netlify.app',
+  '.vercel.app',
+  '.surge.sh',
+  '.web.app',
+  '.firebaseapp.com',
+  '.itch.io',
+  '.itch.zone',
+  '.neocities.org',
+  '.bitbucket.io',
+];
+
 function isLikelyStaticHost(): boolean {
   if (typeof window === 'undefined') return false;
-  const host = window.location.hostname.toLowerCase();
-  const proto = window.location.protocol;
   const params = new URLSearchParams(window.location.search);
-  if (params.get('server') || (import.meta.env.VITE_SERVER_URL as string | undefined)) {
+  const serverOverride =
+    params.get('server') || (import.meta.env?.VITE_SERVER_URL as string | undefined);
+  if (serverOverride && serverOverride.trim().length > 0) {
     return false;
   }
-  if (params.get('mode') === 'static' || params.get('offline') === '1') {
+  if (
+    import.meta.env?.VITE_STATIC_MODE === 'true' ||
+    params.get('mode') === 'static' ||
+    params.get('offline') === '1'
+  ) {
     return true;
   }
-  return (
-    proto === 'file:' ||
-    host.endsWith('.github.io') ||
-    host === 'github.io' ||
-    host.endsWith('.pages.dev') ||
-    host.endsWith('.netlify.app')
-  );
+  const host = window.location.hostname.toLowerCase();
+  const proto = window.location.protocol;
+  if (proto === 'file:' || host === 'github.io') return true;
+  return STATIC_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
 }
 
 function getServerUrl(): string | undefined {
@@ -34,7 +50,7 @@ function getServerUrl(): string | undefined {
     const override = params.get('server');
     if (override) return override;
   }
-  const envUrl = import.meta.env.VITE_SERVER_URL as string | undefined;
+  const envUrl = import.meta.env?.VITE_SERVER_URL as string | undefined;
   return envUrl && envUrl.trim().length > 0 ? envUrl.trim() : undefined;
 }
 
@@ -50,8 +66,9 @@ function generateLocalCode(): string {
 /**
  * Unified Dual-Mode Game Transport:
  * - Connects via low-latency Socket.IO when a Node multiplayer server is reachable.
- * - Automatically runs the full GameEngineCore in-browser on GitHub Pages / static hosts
- *   (or if no WebSocket server responds within 1.8s) so the game always works with 0ms latency!
+ * - Automatically runs the full GameEngineCore in-browser on GitHub Pages / any static host
+ *   (or immediately when built with VITE_STATIC_MODE=true, or if no WebSocket server responds)
+ *   so the game always works with 0ms latency!
  */
 export class GameTransport {
   public mode: TransportMode = 'connecting';
@@ -97,21 +114,12 @@ export class GameTransport {
 
   private connectOnline() {
     const serverUrl = getServerUrl();
-    const sock = serverUrl
-      ? io(serverUrl, {
-          transports: ['websocket', 'polling'],
-          reconnection: true,
-          reconnectionAttempts: 5,
-          reconnectionDelay: 400,
-          timeout: 3000,
-        })
-      : io({
-          transports: ['websocket', 'polling'],
-          reconnection: true,
-          reconnectionAttempts: 5,
-          reconnectionDelay: 400,
-          timeout: 3000,
-        });
+    const opts = {
+      transports: ['websocket', 'polling'] as ('websocket' | 'polling')[],
+      reconnection: false,
+      timeout: 1500,
+    };
+    const sock = serverUrl ? io(serverUrl, opts) : io(opts);
 
     this.socket = sock;
 
@@ -121,7 +129,7 @@ export class GameTransport {
       if (this.mode === 'connecting' && !sock.connected) {
         this.activateStaticMode();
       }
-    }, 1800);
+    }, 1200);
 
     sock.on('connect', () => {
       if (this.fallbackTimer) {
@@ -129,10 +137,11 @@ export class GameTransport {
         this.fallbackTimer = null;
       }
       if (this.mode === 'static') {
-        // Already switched to static mode; keep socket closed cleanly
         sock.disconnect();
         return;
       }
+      // Enable automatic reconnection only once a live multiplayer server is confirmed
+      sock.io.reconnection(true);
       this.mode = 'online';
       this.connected = true;
       this.id = sock.id || '';
